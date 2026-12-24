@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Default values
+RESOURCE_TYPE="pods"
+NAMESPACE="kube-system"
+ACTION="top"
+
+usage() {
+  cat <<HELP
+Usage: kubectl kubeplugin [options]
+   or: ./scripts/kubeplugin [options]
+
+Retrieve resource usage statistics from Kubernetes in CSV format:
+"Resource, Namespace, Name, CPU, Memory"
+
+Options:
+  -r, --resource TYPE    Resource type: pods or nodes (default: pods)
+  -n, --namespace NS     Kubernetes namespace (default: kube-system; ignored for nodes)
+  -a, --action ACTION    kubectl action (default: top)
+  -h, --help             Show this help message and exit
+
+Examples:
+  ./scripts/kubeplugin
+  ./scripts/kubeplugin -r pods -n kube-system
+  kubectl kubeplugin -r nodes
+HELP
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -r|--resource)
+      RESOURCE_TYPE="${2:-}"
+      shift 2
+      ;;
+    -n|--namespace)
+      NAMESPACE="${2:-}"
+      shift 2
+      ;;
+    -a|--action)
+      ACTION="${2:-}"
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "Error: Unknown argument '$1'" >&2
+      usage >&2
+      exit 1
+      ;;
+  esac
+done
+
+if ! command -v kubectl >/dev/null 2>&1; then
+  echo "Error: kubectl is not installed or not in PATH." >&2
+  exit 1
+fi
+
+if [[ -z "$RESOURCE_TYPE" || -z "$ACTION" ]]; then
+  echo "Error: resource type and action must not be empty." >&2
+  exit 1
+fi
+
+# Build kubectl command
+CMD=(kubectl "$ACTION" "$RESOURCE_TYPE" --no-headers)
+if [[ "$RESOURCE_TYPE" != "nodes" && "$RESOURCE_TYPE" != "node" && -n "$NAMESPACE" ]]; then
+  CMD+=(-n "$NAMESPACE")
+fi
+
+# Run command and format output as CSV
+OUTPUT="$("${CMD[@]}" 2>&1)" || {
+  echo "Error running '${CMD[*]}':" >&2
+  echo "$OUTPUT" >&2
+  exit 1
+}
+
+echo "Resource, Namespace, Name, CPU, Memory"
+while read -r line; do
+  [[ -z "$line" ]] && continue
+  read -r NAME CPU MEMORY _ <<< "$line"
+  if [[ "$RESOURCE_TYPE" == "nodes" || "$RESOURCE_TYPE" == "node" ]]; then
+    echo "$RESOURCE_TYPE, -, $NAME, $CPU, $MEMORY"
+  else
+    echo "$RESOURCE_TYPE, $NAMESPACE, $NAME, $CPU, $MEMORY"
+  fi
+done <<< "$OUTPUT"
